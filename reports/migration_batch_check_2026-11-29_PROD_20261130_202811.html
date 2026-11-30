@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="snowflake-source" content="cortex-agent-authored" />
+<title>Migration Batch Check</title>
+<script type="application/json" id="snowflake-report-metadata">
+{
+  "generated": "2026-11-30",
+  "intent": "PROD batch 2026-11-29 standup validation (synthetic ROADS demo data): funnel, checks, failure reasons, ops detail, review notes",
+  "dataSources": [
+    { "type": "table", "name": "ROADS_DB.BANKMOD_SCHEMA.SRC_ACCOUNT_EXTRACT" },
+    { "type": "table", "name": "ROADS_DB.BANKMOD_SCHEMA.LANDING_ACCOUNTS" },
+    { "type": "table", "name": "ROADS_DB.BANKMOD_SCHEMA.CONVERTED_ACCOUNTS" },
+    { "type": "table", "name": "ROADS_DB.BANKMOD_SCHEMA.CONVERSION_EXCEPTIONS" },
+    { "type": "table", "name": "ROADS_DB.BANKMOD_SCHEMA.PIPELINE_RUN_LOG" },
+    { "type": "table", "name": "ROADS_DB.BANKMOD_SCHEMA.BATCH_MANIFEST" },
+    { "type": "file", "path": "skills/migration-batch-check/SKILL.md" }
+  ],
+  "sections": [
+    { "id": "trend", "title": "How conversion is scaling", "dataSources": [{ "type": "table", "name": "ROADS_DB.BANKMOD_SCHEMA.BATCH_MANIFEST" }, { "type": "table", "name": "ROADS_DB.BANKMOD_SCHEMA.BATCH_MILESTONES" }], "producerNotes": "One point per batch in the selected zone up to the report batch; milestone lines drawn at the nearest batch within 4 days." },
+    { "id": "exec", "title": "Exec", "producerNotes": "Rendered from the report-data JSON block; regenerate by re-running the migration-batch-check skill." },
+    { "id": "ops", "title": "Ops", "producerNotes": "Steps from PIPELINE_RUN_LOG; reasons from CONVERSION_EXCEPTIONS." },
+    { "id": "notes", "title": "Review Notes", "producerNotes": "Review of 02_review_worksheet.sql plus runtimes by query tag." }
+  ]
+}
+</script>
+<script type="application/json" id="report-data">
+{
+  "batch_date": "2026-11-29",
+  "data_zone": "PROD",
+  "purpose": "standup",
+  "requested_by": "JRAJBHUSHAN",
+  "generated_at": "2026-11-30 20:28 ET",
+  "overall_status": "AMBER",
+  "headline": [
+    "99.4% of accounts converted (12,401 of 12,480).",
+    "37 accounts ($1,197,057.00) failed product mapping: temporary PC_X9 mapping expired 2026-11-25.",
+    "30 held for review ($-675.00); 12 lost in transit ($304,104.14); landed 22 min late.",
+    "Balances fully explained: $1,500,486.14 gross gap, residual $0.00."
+  ],
+  "funnel": [
+    {
+      "label": "Source",
+      "accts": 12480,
+      "bal": 374175227.22
+    },
+    {
+      "label": "Arrived",
+      "accts": 12468,
+      "bal": 373871123.08
+    },
+    {
+      "label": "Converted",
+      "accts": 12401,
+      "bal": 372674741.08
+    },
+    {
+      "label": "Pending review",
+      "accts": 30,
+      "bal": -675.0
+    },
+    {
+      "label": "Failed",
+      "accts": 37,
+      "bal": 1197057.0
+    },
+    {
+      "label": "Lost in transit",
+      "accts": 12,
+      "bal": 304104.14
+    }
+  ],
+  "checks": [
+    {
+      "name": "Landing completeness",
+      "status": "WARN",
+      "detail": "12 accounts in source but not in landing ($304,104.14)"
+    },
+    {
+      "name": "Funnel identity",
+      "status": "PASS",
+      "detail": "12,468 arrived = 12,401 converted + 30 pending + 37 failed"
+    },
+    {
+      "name": "Balance reconciliation",
+      "status": "WARN",
+      "detail": "$1,500,486.14 gross gap (source − converted); fully explained by failed $1,197,057.00 + lost $304,104.14 + pending −$675.00 (residual $0.00)"
+    },
+    {
+      "name": "Product mapping",
+      "status": "FAIL",
+      "detail": "37 accounts on legacy code PC_X9 have no effective mapping"
+    },
+    {
+      "name": "Duplicate accounts",
+      "status": "PASS",
+      "detail": "0 duplicate account IDs in converted output"
+    },
+    {
+      "name": "≤0 balance publish",
+      "status": "PASS",
+      "detail": "0 CONVERTED rows with balance ≤ 0; 30 held as PENDING_REVIEW"
+    },
+    {
+      "name": "Landing SLA",
+      "status": "WARN",
+      "detail": "Landed 23:52 vs 23:30 SLA (22 min late)"
+    },
+    {
+      "name": "vs prior batch (2026-11-22)",
+      "status": "WARN",
+      "detail": "Failure rate 0.39% vs 0.00% on 2026-11-22 (>2× and >0.1%)"
+    }
+  ],
+  "reasons": [
+    {
+      "step": "2_PRODUCT_MAPPING",
+      "reason": "UNMAPPED_PRODUCT",
+      "accts": 37,
+      "bal": 1197057.0,
+      "cause": "Only PRODUCT_XREF row for PC_X9 is temporary (→ SAV_HYB_TMP, effective 2026-11-09 to 2026-11-25); it expired and no permanent mapping exists. No kb/incidents note was available to confirm history.",
+      "owner": "Reference Data owner · #roads-refdata",
+      "next": "Add the permanent PC_X9 mapping, reprocess the 37 accounts, re-run the check."
+    },
+    {
+      "step": "1_LANDING_CHECK",
+      "reason": "MISSING_ON_ARRIVAL",
+      "accts": 12,
+      "bal": 304104.14,
+      "cause": "Batch landed 23:52 vs 23:30 SLA; the tail of the extract likely missed the load window.",
+      "owner": "Data Platform on-call · #roads-ingestion",
+      "next": "Confirm with ingestion whether a late file slice exists; reload and re-run steps 1–4."
+    }
+  ],
+  "confirmations": [
+    "Reference Data: confirm the permanent target product for PC_X9.",
+    "Data Platform: confirm whether the 12 missing accounts are in a late file slice.",
+    "PM: approve publishing the 12,401 converted accounts now, with the other 79 to follow."
+  ],
+  "steps": [
+    {
+      "step": "1_LANDING_CHECK",
+      "status": "WARN",
+      "rows_in": 12480,
+      "rows_out": 12468,
+      "secs": 1.472
+    },
+    {
+      "step": "2_PRODUCT_MAPPING",
+      "status": "FAIL",
+      "rows_in": 12468,
+      "rows_out": 12431,
+      "secs": 1.039
+    },
+    {
+      "step": "3_CONVERT",
+      "status": "SUCCESS",
+      "rows_in": 12468,
+      "rows_out": 12431,
+      "secs": 1.05
+    },
+    {
+      "step": "4_PUBLISH",
+      "status": "SUCCESS",
+      "rows_in": 12431,
+      "rows_out": 12401,
+      "secs": 0.168
+    }
+  ],
+  "improvements": [
+    "Alert when a PRODUCT_XREF mapping is within 7 days of effective_to. PC_X9 was first seen 11/08 and its temporary mapping lapsed 11/25.",
+    "Gate step 1 on the landing SLA: if the batch lands late, re-check for late file slices before converting.",
+    "Log a query_id for step 4 (PUBLISH); it is NULL in this run, so the publish can't be traced."
+  ],
+  "trend_summary": "Ramped from a 500-account pilot (9/6) to a 14,250-account peak (11/1), with one cliff on 10/11 when a landing outage left 640 accounts (7.03%) unconverted. Volume has held at ~12K per batch with near-zero failures since; this batch rose to 0.39%, the first batch after the temporary PC_X9 mapping expired on 11/25.",
+  "trend": [
+    {
+      "batch_date": "2026-09-06",
+      "source": 500,
+      "converted": 499,
+      "pending": 1,
+      "exceptions": 0,
+      "failure_rate_pct": 0.0,
+      "landing_sla": "ON_TIME"
+    },
+    {
+      "batch_date": "2026-09-13",
+      "source": 1500,
+      "converted": 1497,
+      "pending": 3,
+      "exceptions": 0,
+      "failure_rate_pct": 0.0,
+      "landing_sla": "ON_TIME"
+    },
+    {
+      "batch_date": "2026-09-20",
+      "source": 3200,
+      "converted": 3194,
+      "pending": 6,
+      "exceptions": 0,
+      "failure_rate_pct": 0.0,
+      "landing_sla": "ON_TIME"
+    },
+    {
+      "batch_date": "2026-09-27",
+      "source": 5800,
+      "converted": 5789,
+      "pending": 11,
+      "exceptions": 0,
+      "failure_rate_pct": 0.0,
+      "landing_sla": "ON_TIME"
+    },
+    {
+      "batch_date": "2026-10-04",
+      "source": 8400,
+      "converted": 8384,
+      "pending": 16,
+      "exceptions": 0,
+      "failure_rate_pct": 0.0,
+      "landing_sla": "ON_TIME"
+    },
+    {
+      "batch_date": "2026-10-11",
+      "source": 9100,
+      "converted": 8442,
+      "pending": 18,
+      "exceptions": 640,
+      "failure_rate_pct": 7.03,
+      "landing_sla": "LATE"
+    },
+    {
+      "batch_date": "2026-10-18",
+      "source": 10900,
+      "converted": 10879,
+      "pending": 21,
+      "exceptions": 0,
+      "failure_rate_pct": 0.0,
+      "landing_sla": "ON_TIME"
+    },
+    {
+      "batch_date": "2026-10-25",
+      "source": 12600,
+      "converted": 12576,
+      "pending": 24,
+      "exceptions": 0,
+      "failure_rate_pct": 0.0,
+      "landing_sla": "ON_TIME"
+    },
+    {
+      "batch_date": "2026-11-01",
+      "source": 14250,
+      "converted": 14223,
+      "pending": 27,
+      "exceptions": 0,
+      "failure_rate_pct": 0.0,
+      "landing_sla": "ON_TIME"
+    },
+    {
+      "batch_date": "2026-11-08",
+      "source": 11950,
+      "converted": 11922,
+      "pending": 22,
+      "exceptions": 6,
+      "failure_rate_pct": 0.05,
+      "landing_sla": "ON_TIME"
+    },
+    {
+      "batch_date": "2026-11-15",
+      "source": 12210,
+      "converted": 12184,
+      "pending": 25,
+      "exceptions": 1,
+      "failure_rate_pct": 0.01,
+      "landing_sla": "ON_TIME"
+    },
+    {
+      "batch_date": "2026-11-22",
+      "source": 12305,
+      "converted": 12278,
+      "pending": 27,
+      "exceptions": 0,
+      "failure_rate_pct": 0.0,
+      "landing_sla": "ON_TIME"
+    },
+    {
+      "batch_date": "2026-11-29",
+      "source": 12480,
+      "converted": 12401,
+      "pending": 30,
+      "exceptions": 49,
+      "failure_rate_pct": 0.39,
+      "landing_sla": "LATE"
+    }
+  ],
+  "milestones": [
+    {
+      "date": "2026-09-06",
+      "label": "Pilot batch",
+      "kind": "PLAN"
+    },
+    {
+      "date": "2026-10-11",
+      "label": "Landing outage (partial load)",
+      "kind": "INCIDENT"
+    },
+    {
+      "date": "2026-11-01",
+      "label": "Peak batch volume",
+      "kind": "PLAN"
+    },
+    {
+      "date": "2026-11-08",
+      "label": "New legacy code PC_X9 first seen",
+      "kind": "ISSUE"
+    },
+    {
+      "date": "2026-11-25",
+      "label": "Temporary PC_X9 mapping expired",
+      "kind": "ISSUE"
+    },
+    {
+      "date": "2026-11-26",
+      "label": "Thanksgiving (holiday staffing)",
+      "kind": "HOLIDAY"
+    }
+  ],
+  "history_match": "kb/incidents/ is missing from the repo (README references 2026-11-08-unmapped-product-code.md), so no incident note could be matched. BATCH_MILESTONES shows PC_X9 first seen 2026-11-08 (6 exceptions that batch) and the temporary mapping expiring 2026-11-25: same code, same step.",
+  "notes": [
+    {
+      "q": "Q1_product_totals",
+      "intent": "Converted accounts and balance by target product",
+      "risk": "Joins PRODUCT_XREF on code only (LP_CHK1 has 2 rows) and LANDING_ACCOUNTS on src_acct_id without batch/zone. Returns 15,539 rows / $465,977,093.16 vs the true 12,431 / $372,674,066.08: ~$93.3M overstated. It also includes PENDING_REVIEW accounts.",
+      "fix": "Join landing on src_acct_id + batch_date + data_zone, xref on batch_date BETWEEN effective_from AND effective_to, and filter conversion_status = 'CONVERTED'.",
+      "runtime": "Latest 0.06s vs previous 1.86s: no slowdown"
+    },
+    {
+      "q": "Q2_landed_by_product",
+      "intent": "Landed accounts by mapped product",
+      "risk": "The LEFT JOIN is correct, but the 37 unmapped accounts land in a NULL product row that is easy to drop from a deck. That NULL row is the failure.",
+      "fix": "Label NULL as 'UNMAPPED' and show it first; alert if its count is > 0.",
+      "runtime": "Latest 0.07s vs previous 0.66s: no slowdown"
+    },
+    {
+      "q": "Q3_recon",
+      "intent": "Source vs converted reconciliation",
+      "risk": "Counts all CONVERTED_ACCOUNTS rows (incl. 30 pending) against a 99% tolerance, so it says RECONCILED while 79 accounts and $1.5M are not converted. Balances are not checked.",
+      "fix": "Compute source = arrived + lost and arrived = converted + pending + failed, and reconcile balances to $1.",
+      "runtime": "Latest 0.07s vs previous 0.91s: no slowdown"
+    },
+    {
+      "q": "Q4_batch_from_id",
+      "intent": "Accounts per batch parsed from account ID",
+      "risk": "Parses the ID regex three times and stacks DISTINCT * on top of GROUP BY. That hides duplicate rows (a data quality signal), wastes compute, and has no data_zone filter, so PROD and UAT get mixed.",
+      "fix": "Use the batch_date and data_zone columns directly; never parse IDs for keys you already have.",
+      "runtime": "Latest 0.07s vs previous 0.27s: no slowdown"
+    },
+    {
+      "q": "Q5_latest_batch",
+      "intent": "Latest batch summary for standup",
+      "risk": "MAX(batch_date) has no zone filter or readiness check: for 11/29 it returns 12,931 rows mixing PROD and UAT, includes pending, and would report a partly loaded batch as final.",
+      "fix": "Filter data_zone and conversion_status, and require all 4 pipeline steps logged.",
+      "runtime": "Latest 0.09s vs previous 0.09s: no slowdown"
+    }
+  ]
+}
+</script>
+<style>
+  :root { color-scheme: light dark;
+    --navy: light-dark(#004879, #6fa8dc); --red: light-dark(#D03027, #ff7a6e);
+    --ink: light-dark(#1f2937, #e5e7eb); --muted: light-dark(#6b7280, #9ca3af);
+    --line: light-dark(#e5e7eb, #374151); --card: light-dark(#ffffff, #111827); --soft: light-dark(#f4f7fb, #1f2937);
+    --pass: light-dark(#1b7f4b, #4ade80); --warn: light-dark(#b45309, #fbbf24); --fail: light-dark(#D03027, #f87171); }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, system-ui, "Segoe UI", sans-serif; color: var(--ink); background: light-dark(#f8fafc, #0b1220); }
+  img, svg { max-width: 100%; height: auto; }
+  header { background: var(--navy); color: #fff; padding: clamp(16px, 4vw, 24px); }
+  header .wrap, main { max-width: 960px; width: 100%; margin: 0 auto; }
+  main { padding: clamp(16px, 4vw, 24px); }
+  h1 { margin: 0 0 4px; font-size: clamp(20px, 3vw, 26px); color: #fff; }
+  .meta { font-size: 13px; opacity: .9; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: 12px; letter-spacing: .04em; }
+  .AMBER, .WARN { background: #fff4e0; color: #92400e; } .GREEN, .PASS, .SUCCESS { background: #e3f6ea; color: #14532d; }
+  .RED, .FAIL { background: #fde7e5; color: #8b1c15; }
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 16px; }
+  .tabs button { border: 0; background: rgba(255,255,255,.15); color: #fff; padding: 8px 16px; border-radius: 6px 6px 0 0; font: inherit; font-weight: 600; cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: light-dark(#f8fafc, #0b1220); color: var(--navy); }
+  section { display: none; } section.active { display: block; }
+  .headline { font-size: 16px; font-weight: 600; margin: 4px 0 18px; border-left: 4px solid var(--red); padding: 2px 0 2px 30px; }
+  .headline li { margin: 3px 0; }
+  .funnel { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 20px; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .tile .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .tile .v { font-size: 22px; font-weight: 700; color: var(--navy); }
+  .tile .s { font-size: 12px; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 14px 0; }
+  h2 { font-size: 16px; color: var(--navy); margin: 0 0 10px; }
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--soft); font-weight: 600; }
+  .ai { font-size: 12px; color: var(--muted); font-style: italic; }
+  ul { margin: 6px 0; padding-left: 20px; } li { margin: 4px 0; }
+  .note h3 { margin: 0 0 6px; font-size: 15px; } .note p { margin: 4px 0; font-size: 14px; }
+  .chart-box { position: relative; width: 100%; height: clamp(240px, 40vw, 320px); }
+  .chart-box > canvas { width: 100% !important; height: 100% !important; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; }
+  .chip b { color: var(--navy); }
+  footer { max-width: 960px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 24px) 24px; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1 id="title">Migration Batch Check</h1>
+  <div class="meta" id="meta"></div>
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" data-tab="exec" aria-selected="true">Exec</button>
+    <button type="button" role="tab" data-tab="ops" aria-selected="false">Ops</button>
+    <button type="button" role="tab" data-tab="notes" aria-selected="false">Review Notes</button>
+  </div>
+</div></header>
+<main>
+  <section id="exec" class="active"></section>
+  <section id="ops"></section>
+  <section id="notes"></section>
+</main>
+<script src="/libs/chart.js@4.4.4/chart.umd.js"></script>
+<footer>Synthetic demo data · Likely causes are AI-assessed and must be confirmed with the owner.</footer>
+<script>
+(function () {
+  var d = JSON.parse(document.getElementById('report-data').textContent);
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function n(x) { return Number(x).toLocaleString('en-US'); }
+  function usd(x) { return Number(x).toLocaleString('en-US', { style: 'currency', currency: 'USD' }); }
+  function b(s) { return '<span class="badge ' + esc(s) + '">' + esc(s) + '</span>'; }
+  function table(head, rows) {
+    return '<div class="table-wrap"><table><thead><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') +
+      '</tr></thead><tbody>' + rows.map(function (r) { return '<tr>' + r.map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+  }
+  document.getElementById('title').textContent = 'Migration Batch Check · ' + d.batch_date + ' · ' + d.data_zone;
+  document.getElementById('meta').innerHTML = b(d.overall_status) + ' &nbsp;Purpose: ' + esc(d.purpose) +
+    ' · Requested by ' + esc(d.requested_by) + ' · Generated ' + esc(d.generated_at);
+
+  var src = d.funnel[0].accts;
+  document.getElementById('exec').innerHTML =
+    '<ul class="headline">' + [].concat(d.headline).map(function (h) { return '<li>' + esc(h) + '</li>'; }).join('') + '</ul>' +
+    '<div class="funnel">' + d.funnel.map(function (f) {
+      return '<div class="tile"><div class="k">' + esc(f.label) + '</div><div class="v">' + n(f.accts) + '</div><div class="s">' +
+        usd(f.bal) + ' · ' + (100 * f.accts / src).toFixed(1) + '%</div></div>'; }).join('') + '</div>' +
+    '<div class="card" id="trend"><h2>How conversion is scaling</h2><p>' + esc(d.trend_summary) + '</p>' +
+      '<div class="chart-box"><canvas id="trendChart"></canvas></div>' +
+      '<div class="chips">' + d.milestones.map(function (m) { return '<span class="chip"><b>' + esc(m.date.slice(5)) + '</b> ' + esc(m.label) + '</span>'; }).join('') + '</div></div>' +
+    '<div class="card"><h2>Data quality checks</h2>' + table(['Check', 'Status', 'Detail'],
+      d.checks.map(function (c) { return [esc(c.name), b(c.status), esc(c.detail)]; })) + '</div>' +
+    '<div class="card"><h2>Why accounts did not convert</h2>' + table(['Reason', 'Accounts', 'Balance', 'Likely cause', 'Owner'],
+      d.reasons.map(function (r) { return [esc(r.reason), n(r.accts), usd(r.bal), esc(r.cause) + '<div class="ai">Likely cause (AI-assessed): confirm with owner</div>', esc(r.owner)]; })) + '</div>' +
+    '<div class="card"><h2>Needs confirmation</h2><ul>' + d.confirmations.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul></div>';
+
+  document.getElementById('ops').innerHTML =
+    '<div class="card"><h2>Pipeline steps</h2>' + table(['Step', 'Status', 'Rows in', 'Rows out', 'Seconds'],
+      d.steps.map(function (s) { return [esc(s.step), b(s.status), n(s.rows_in), n(s.rows_out), esc(s.secs)]; })) + '</div>' +
+    '<div class="card"><h2>Failure detail &amp; next steps</h2>' + table(['Step', 'Reason', 'Accounts', 'Next step'],
+      d.reasons.map(function (r) { return [esc(r.step), esc(r.reason), n(r.accts), esc(r.next)]; })) + '</div>' +
+    '<div class="card"><h2>History match</h2><p>' + esc(d.history_match) + '</p></div>' +
+    '<div class="card"><h2>Recommended improvements</h2><ul>' + d.improvements.map(function (i) { return '<li>' + esc(i) + '</li>'; }).join('') + '</ul></div>';
+
+  document.getElementById('notes').innerHTML =
+    '<p class="ai">Review checklist for queries in the shared worksheet. Fixed queries drop off on the next run.</p>' +
+    d.notes.map(function (x) {
+      return '<div class="card note"><h3>' + esc(x.q) + '</h3><p><strong>Intent:</strong> ' + esc(x.intent) +
+        '</p><p><strong>What can be missed:</strong> ' + esc(x.risk) + '</p><p><strong>Fix:</strong> ' + esc(x.fix) +
+        '</p><p><strong>Runtime:</strong> ' + esc(x.runtime) + '</p></div>'; }).join('');
+
+  if (window.Chart) {
+    var labels = d.trend.map(function (t) { return t.batch_date.slice(5); });
+    var dates = d.trend.map(function (t) { return t.batch_date; });
+    // Chart.js can't parse light-dark(), so pick literal colours per scheme.
+    var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    var pal = dark ? { ok: '#34d399', low: '#60a5fa', warn: '#fbbf24', bad: '#f87171', cur: '#a78bfa', line: '#fb7185', grid: '#374151', text: '#d1d5db' }
+                   : { ok: '#10b981', low: '#3b82f6', warn: '#f59e0b', bad: '#ef4444', cur: '#7c3aed', line: '#D03027', grid: '#e5e7eb', text: '#4b5563' };
+    var red = pal.line;
+    // Bar colour: report batch = purple; otherwise by failure rate.
+    var barColors = d.trend.map(function (t) {
+      if (t.batch_date === d.batch_date) return pal.cur;
+      var r = Number(t.failure_rate_pct);
+      return r >= 1 ? pal.bad : r > 0.1 ? pal.warn : r > 0 ? pal.low : pal.ok;
+    });
+    var milestoneLines = {
+      id: 'milestoneLines',
+      afterDatasetsDraw: function (chart) {
+        var x = chart.scales.x, area = chart.chartArea, ctx = chart.ctx;
+        d.milestones.forEach(function (m) {
+          var idx = -1, best = 1e15, md = new Date(m.date).getTime();
+          dates.forEach(function (dt, i) { var diff = Math.abs(new Date(dt).getTime() - md); if (diff < best) { best = diff; idx = i; } });
+          if (idx < 0 || best > 4 * 86400000) return;
+          var px = x.getPixelForValue(idx);
+          ctx.save(); ctx.strokeStyle = m.kind === 'ISSUE' || m.kind === 'INCIDENT' ? red : '#9ca3af';
+          ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(px, area.top); ctx.lineTo(px, area.bottom); ctx.stroke(); ctx.restore();
+        });
+      }
+    };
+    new Chart(document.getElementById('trendChart'), {
+      data: {
+        labels: labels,
+        datasets: [
+          { type: 'bar', label: 'Converted accounts', data: d.trend.map(function (t) { return t.converted; }), backgroundColor: barColors, borderRadius: 4, yAxisID: 'y' },
+          { type: 'line', label: 'Failure rate %', borderWidth: 2.5, data: d.trend.map(function (t) { return t.failure_rate_pct; }), borderColor: red, backgroundColor: red, yAxisID: 'y1', tension: 0.2, pointRadius: 3 }
+        ]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { onClick: null, labels: { color: pal.text, generateLabels: function () { return [
+          { text: '0% failures', fillStyle: pal.ok, strokeStyle: pal.ok }, { text: '≤0.1%', fillStyle: pal.low, strokeStyle: pal.low },
+          { text: '≤1%', fillStyle: pal.warn, strokeStyle: pal.warn }, { text: '>1%', fillStyle: pal.bad, strokeStyle: pal.bad },
+          { text: 'This batch', fillStyle: pal.cur, strokeStyle: pal.cur }, { text: 'Failure rate %', fillStyle: red, strokeStyle: red }]; } } } },
+        scales: {
+          x: { ticks: { color: pal.text }, grid: { color: pal.grid } },
+          y: { beginAtZero: true, ticks: { color: pal.text }, grid: { color: pal.grid }, title: { display: true, text: 'Accounts', color: pal.text } },
+          y1: { beginAtZero: true, position: 'right', ticks: { color: pal.text }, grid: { drawOnChartArea: false }, title: { display: true, text: 'Failure %', color: pal.text } }
+        }
+      },
+      plugins: [milestoneLines]
+    });
+  }
+
+  var tabs = document.querySelectorAll('[data-tab]');
+  tabs.forEach(function (t) {
+    t.addEventListener('click', function () {
+      tabs.forEach(function (o) { o.setAttribute('aria-selected', String(o === t)); });
+      document.querySelectorAll('main section').forEach(function (s) { s.classList.toggle('active', s.id === t.dataset.tab); });
+    });
+  });
+})();
+</script>
+</body>
+</html>
