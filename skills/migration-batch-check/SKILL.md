@@ -173,6 +173,8 @@ If a query has no issue, write **"No issues"**. Hardcoded dates are fine in an a
 ## Step 9: Render the report
 1. Copy `templates/batch_report_template.html`.
 2. Replace **only** the JSON inside `<script type="application/json" id="report-data">`. Keep every key in the template. That includes `trend` (one object per batch) and `milestones`.
+   - `headline` is a **JSON array of 3–5 short bullet strings** (one fact each: conversion %, failures + cause, pending/lost, balance result). The template renders it as a bulleted list.
+   - Trend bars are coloured automatically by `failure_rate_pct` (green 0%, blue ≤0.1%, amber ≤1%, red >1%), with the report batch in purple. Just keep `trend[].failure_rate_pct` and `batch_date` accurate.
 3. Update `generated` and `intent` in the metadata block.
 4. Don't change the HTML, CSS, or JS.
 5. Filename: `reports/migration_batch_check_<batch_date>_<data_zone>_<YYYYMMDD_HHMMSS>.html`, using local time.
@@ -202,4 +204,4 @@ On no: save the file locally only and say that it isn't registered.
   - **Ops:** steps, failure detail, history match, improvements
   - **Review Notes**
 - One `REPORT_REGISTRY` row (only if approved).
-- A chat reply of 3 lines: overall status, a one-sentence headline, and the report path.
+- A chat reply of 3 lines: overall status, a one-sentence headline (condense the bullets), and the report path.

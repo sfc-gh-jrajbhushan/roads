@@ -34,7 +34,7 @@
   "requested_by": "DEMO_USER",
   "generated_at": "2026-11-30 07:45",
   "overall_status": "AMBER",
-  "headline": "99.4% of accounts converted. 37 failed product mapping (known cause), 30 held for review, 12 not yet arrived. Balances fully explained.",
+  "headline": ["99.4% of accounts converted (12,401 of 12,480).", "37 failed product mapping (known cause: expired PC_X9 mapping).", "30 held for review; 12 not yet arrived.", "Balances fully explained (residual $0.00)."],
   "funnel": [
     { "label": "Source", "accts": 12480, "bal": 374175227.22 },
     { "label": "Arrived", "accts": 12468, "bal": 373871123.08 },
@@ -128,7 +128,8 @@
   .tabs button { border: 0; background: rgba(255,255,255,.15); color: #fff; padding: 8px 16px; border-radius: 6px 6px 0 0; font: inherit; font-weight: 600; cursor: pointer; }
   .tabs button[aria-selected="true"] { background: light-dark(#f8fafc, #0b1220); color: var(--navy); }
   section { display: none; } section.active { display: block; }
-  .headline { font-size: 17px; font-weight: 600; margin: 4px 0 18px; border-left: 4px solid var(--red); padding-left: 12px; }
+  .headline { font-size: 16px; font-weight: 600; margin: 4px 0 18px; border-left: 4px solid var(--red); padding: 2px 0 2px 30px; }
+  .headline li { margin: 3px 0; }
   .funnel { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 20px; }
   .tile { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
   .tile .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
@@ -185,7 +186,7 @@
 
   var src = d.funnel[0].accts;
   document.getElementById('exec').innerHTML =
-    '<p class="headline">' + esc(d.headline) + '</p>' +
+    '<ul class="headline">' + [].concat(d.headline).map(function (h) { return '<li>' + esc(h) + '</li>'; }).join('') + '</ul>' +
     '<div class="funnel">' + d.funnel.map(function (f) {
       return '<div class="tile"><div class="k">' + esc(f.label) + '</div><div class="v">' + n(f.accts) + '</div><div class="s">' +
         usd(f.bal) + ' · ' + (100 * f.accts / src).toFixed(1) + '%</div></div>'; }).join('') + '</div>' +
@@ -216,8 +217,17 @@
   if (window.Chart) {
     var labels = d.trend.map(function (t) { return t.batch_date.slice(5); });
     var dates = d.trend.map(function (t) { return t.batch_date; });
-    var navy = getComputedStyle(document.documentElement).getPropertyValue('--navy').trim() || '#004879';
-    var red = getComputedStyle(document.documentElement).getPropertyValue('--red').trim() || '#D03027';
+    // Chart.js can't parse light-dark(), so pick literal colours per scheme.
+    var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    var pal = dark ? { ok: '#34d399', low: '#60a5fa', warn: '#fbbf24', bad: '#f87171', cur: '#a78bfa', line: '#fb7185', grid: '#374151', text: '#d1d5db' }
+                   : { ok: '#10b981', low: '#3b82f6', warn: '#f59e0b', bad: '#ef4444', cur: '#7c3aed', line: '#D03027', grid: '#e5e7eb', text: '#4b5563' };
+    var red = pal.line;
+    // Bar colour: report batch = purple; otherwise by failure rate.
+    var barColors = d.trend.map(function (t) {
+      if (t.batch_date === d.batch_date) return pal.cur;
+      var r = Number(t.failure_rate_pct);
+      return r >= 1 ? pal.bad : r > 0.1 ? pal.warn : r > 0 ? pal.low : pal.ok;
+    });
     var milestoneLines = {
       id: 'milestoneLines',
       afterDatasetsDraw: function (chart) {
@@ -236,16 +246,21 @@
       data: {
         labels: labels,
         datasets: [
-          { type: 'bar', label: 'Converted accounts', data: d.trend.map(function (t) { return t.converted; }), backgroundColor: navy, yAxisID: 'y' },
-          { type: 'line', label: 'Failure rate %', data: d.trend.map(function (t) { return t.failure_rate_pct; }), borderColor: red, backgroundColor: red, yAxisID: 'y1', tension: 0.2, pointRadius: 3 }
+          { type: 'bar', label: 'Converted accounts', data: d.trend.map(function (t) { return t.converted; }), backgroundColor: barColors, borderRadius: 4, yAxisID: 'y' },
+          { type: 'line', label: 'Failure rate %', borderWidth: 2.5, data: d.trend.map(function (t) { return t.failure_rate_pct; }), borderColor: red, backgroundColor: red, yAxisID: 'y1', tension: 0.2, pointRadius: 3 }
         ]
       },
       options: {
         responsive: true, maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { onClick: null, labels: { color: pal.text, generateLabels: function () { return [
+          { text: '0% failures', fillStyle: pal.ok, strokeStyle: pal.ok }, { text: '≤0.1%', fillStyle: pal.low, strokeStyle: pal.low },
+          { text: '≤1%', fillStyle: pal.warn, strokeStyle: pal.warn }, { text: '>1%', fillStyle: pal.bad, strokeStyle: pal.bad },
+          { text: 'This batch', fillStyle: pal.cur, strokeStyle: pal.cur }, { text: 'Failure rate %', fillStyle: red, strokeStyle: red }]; } } } },
         scales: {
-          y: { beginAtZero: true, title: { display: true, text: 'Accounts' } },
-          y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'Failure %' } }
+          x: { ticks: { color: pal.text }, grid: { color: pal.grid } },
+          y: { beginAtZero: true, ticks: { color: pal.text }, grid: { color: pal.grid }, title: { display: true, text: 'Accounts', color: pal.text } },
+          y1: { beginAtZero: true, position: 'right', ticks: { color: pal.text }, grid: { drawOnChartArea: false }, title: { display: true, text: 'Failure %', color: pal.text } }
         }
       },
       plugins: [milestoneLines]
